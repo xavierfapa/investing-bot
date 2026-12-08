@@ -22,6 +22,7 @@ copy config\config.example.yaml config\config.yaml
 | `investbot backfill-trades` | Reconstrueix l'històric a partir dels trades públics. Lent però reprenible |
 | `investbot import-csv FITXER --pair BTC/EUR` | Importa un fitxer OHLCVT de Kraken |
 | `investbot data-status --gaps` | Cobertura de dades i forats |
+| `investbot backtest [--start AAAA-MM-DD] [--end ...]` | Backtest amb les dades desades; informe a `data/reports/` |
 | `investbot risk-status` | Estat del risc: kill switch, bloqueig diari, stops |
 | `investbot reactivate --yes` | Reactiva el bot després d'una aturada per drawdown màxim |
 
@@ -47,6 +48,17 @@ Les dades es desen a `data/market.sqlite`. Només s'hi guarden espelmes **tancad
 - Només llarg: no es pot vendre el que no es té.
 - Cada ordre, execució i operació tancada porta el nom de l'estratègia i el motiu.
 - El PnL de cada operació és net: inclou la comissió d'entrada i la de sortida.
+
+## Backtest
+
+- El senyal es calcula amb l'espelma ja tancada i s'executa a l'obertura de la següent: el backtest
+  no pot fer servir informació del futur.
+- L'estratègia veu com a màxim les últimes 720 espelmes, les mateixes que el bot en viu rep de Kraken,
+  de manera que tots dos modes calculen els mateixos senyals.
+- Les espelmes anteriors a `--start` serveixen només per escalfar les mitjanes.
+- L'informe (`report.html`) compara l'estratègia amb un buy & hold dels mateixos parells, a parts iguals
+  i amb les mateixes comissions, i inclou `summary.json`, `equity.csv`, `trades.csv`, `fills.csv`,
+  `risk_events.csv` i `signals.csv`.
 
 ## Gestió de risc
 
@@ -77,7 +89,7 @@ i el nom de l'estratègia quedarà registrat a cada operació.
 1. ✅ Esquelet, configuració, client públic de Kraken, històric
 2. ✅ Cartera, comissions i broker simulat
 3. ✅ Gestor de risc (mida per operació, stop-loss, límit diari, drawdown màxim amb kill switch)
-4. Motor de backtest + informe (vs. buy & hold)
+4. ✅ Motor de backtest + informe (vs. buy & hold)
 5. Paper trading en viu + registre persistent (SQLite) + avisos per Telegram
 6. Docker + desplegament al VPS (Ubuntu 24.04)
 7. Tauler web (Streamlit) amb contrasenya

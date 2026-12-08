@@ -130,3 +130,18 @@ def test_import_csv_rejects_wrong_timeframe(tmp_path):
     f.write_text(f"{T0 + 3600},1,2,0.5,1.5,10,3\n", encoding="utf-8")
     with pytest.raises(ValueError, match="not aligned"):
         history.import_kraken_csv(f, store(), "BTC/EUR", H4)
+
+
+def test_backfill_with_earlier_start_ignores_later_checkpoint():
+    """A previous run starting later must not make an earlier start skip history."""
+    trades = make_trades()
+    s = store()
+    client = FakeTradesClient(trades, page=2)
+
+    class C:
+        trades = staticmethod(client.trades_fn)
+
+    history.backfill_trades(C, s, PAIR, H4, T0 + 2 * STEP, now=lambda: T0 + 4 * STEP + 10)
+    assert len(s.load("BTC/EUR", H4)) == 2  # only the last two candles
+    history.backfill_trades(C, s, PAIR, H4, T0, now=lambda: T0 + 4 * STEP + 10)
+    assert s.load("BTC/EUR", H4)["open"].tolist() == [100, 110, 120, 130]

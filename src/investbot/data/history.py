@@ -28,6 +28,7 @@ from investbot.data.store import Candle, CandleStore
 log = logging.getLogger(__name__)
 
 TRADES_JOB = "trades_backfill"
+TRADES_ORIGIN = "trades_backfill_origin"
 
 
 def bucket_start(ts: float, timeframe: int) -> int:
@@ -160,10 +161,16 @@ def backfill_trades(
     of the first incomplete candle, so a resumed run rebuilds it from scratch.
     """
     start = bucket_start(start_ts, timeframe)
+    # A checkpoint only means "everything from origin up to cursor is done".
+    # Resume from it only if that earlier run started at or before our start;
+    # otherwise the range [start, origin) was never downloaded.
     cursor = store.get_cursor(pair.symbol, timeframe, TRADES_JOB)
-    if cursor is not None and cursor > start:
+    origin = store.get_cursor(pair.symbol, timeframe, TRADES_ORIGIN)
+    if cursor is not None and origin is not None and origin <= start < cursor:
         log.info("%s: resuming trades backfill from %s", pair.symbol, cursor)
         start = cursor
+    else:
+        store.set_cursor(pair.symbol, timeframe, TRADES_ORIGIN, start)
 
     agg = TradeAggregator(timeframe)
     since_ns = start * 1_000_000_000 - 1

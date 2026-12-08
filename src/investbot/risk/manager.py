@@ -92,9 +92,14 @@ class RiskManager:
     # -- entries and exits ------------------------------------------------
 
     def review_entry(
-        self, pair: str, ts: int, equity: float, portfolio: Portfolio, strategy: str, reason: str
+        self, pair: str, ts: int, equity: float, portfolio: Portfolio, strategy: str, reason: str,
+        pending_entries: int = 0,
     ) -> OrderRequest | RiskEvent:
-        """Turn a BUY signal into a sized order, or explain why not."""
+        """Turn a BUY signal into a sized order, or explain why not.
+
+        `pending_entries`: entries already approved but not yet executed, which
+        count towards `max_open_positions`.
+        """
 
         def reject(why: str) -> RiskEvent:
             return RiskEvent(ts, RiskEventKind.ENTRY_REJECTED, why, pair)
@@ -105,7 +110,7 @@ class RiskManager:
             return reject("daily loss limit reached")
         if portfolio.position(pair) is not None:
             return reject("position already open for this pair")
-        if len(portfolio.positions) >= self.cfg.max_open_positions:
+        if len(portfolio.positions) + pending_entries >= self.cfg.max_open_positions:
             return reject(f"max_open_positions ({self.cfg.max_open_positions}) reached")
         if equity <= 0:
             return reject("no equity")

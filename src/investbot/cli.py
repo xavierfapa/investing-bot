@@ -195,5 +195,60 @@ def reactivate(
     typer.secho(f"Reactivated. {event.detail}", fg="green")
 
 
+@app.command()
+def backtest(
+    config: ConfigOpt = None,
+    start: Annotated[Optional[datetime], typer.Option(formats=["%Y-%m-%d"], help="Default: backtest.start")] = None,
+    end: Annotated[Optional[datetime], typer.Option(formats=["%Y-%m-%d"], help="Default: backtest.end or latest data")] = None,
+    out: Annotated[Optional[Path], typer.Option(help="Report folder (default: data/reports/<time>_<strategy>)")] = None,
+) -> None:
+    """Run the configured strategy over stored candles and write a report."""
+    from investbot.engine.backtest import HISTORY_WINDOW, run_backtest, to_ts
+    from investbot.reporting.report import build_summary, write_report
+
+    cfg = _setup(config)
+    tf = cfg.market.timeframe_minutes
+    start_d = start.date() if start else cfg.backtest.start
+    load_from = to_ts(start_d) - HISTORY_WINDOW * tf * 60  # warmup history before the start
+    with CandleStore(cfg.storage.market_db) as store:
+        try:
+            pairs_info = store.load_pairs(cfg.market.pairs)
+        except KeyError as exc:
+            typer.secho(str(exc), fg="red", err=True)
+            raise typer.Exit(2) from exc
+        candles = {p: store.load(p, tf, start_ts=load_from) for p in cfg.market.pairs}
+    for p, df in candles.items():
+        if df.empty:
+            typer.secho(f"No candles for {p}: run fetch-recent / backfill-trades / import-csv first", fg="red", err=True)
+            raise typer.Exit(2)
+        first = int(df.index[0].timestamp())
+        if first > to_ts(start_d):
+            typer.secho(f"Warning: {p} data starts at {_fmt_ts(first)}, after the requested start", fg="yellow")
+
+    res = run_backtest(cfg, candles, pairs_info, start=start_d, end=end.date() if end else None)
+    summary, _ = build_summary(res)
+    s, b, t = summary["strategy_metrics"], summary["buy_and_hold_metrics"], summary["trade_metrics"]
+
+    def f(v, suf=" %"):
+        return "-" if v is None else f"{v:,.2f}{suf}"
+
+    typer.secho(f"{cfg.strategy.name} {cfg.strategy.params}  {summary['period']['start']} -> {summary['period']['end']}", bold=True)
+    typer.echo(f"{'':24}{'strategy':>14}{'buy & hold':>14}")
+    for label, key, suf in [("total return", "total_return_pct", " %"), ("CAGR", "cagr_pct", " %"),
+                            ("max drawdown", "max_drawdown_pct", " %"), ("sharpe", "sharpe", ""),
+                            ("final equity", "end_equity", "")]:
+        typer.echo(f"{label:24}{f(s[key], suf):>14}{f(b[key], suf):>14}")
+    typer.echo(f"trades {t.get('trades', 0)}, win rate {f(t.get('win_rate_pct'))}, "
+               f"profit factor {f(t.get('profit_factor'), '')}, fees {summary['fees_paid']:.2f}, "
+               f"exposure {summary['exposure_pct']:.1f} %, risk events {summary['risk_events'] or '-'}")
+    if res.halted:
+        typer.secho("Kill switch triggered during the backtest", fg="red")
+
+    out_dir = out or cfg.storage.data_dir / "reports" / (
+        datetime.now(tz=timezone.utc).strftime("%Y%m%d_%H%M%S") + f"_{cfg.strategy.name}")
+    report = write_report(res, out_dir)
+    typer.echo(f"Report: {report}")
+
+
 if __name__ == "__main__":
     app()
