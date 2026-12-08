@@ -1,0 +1,158 @@
+"""Command line: `investbot --help`."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Annotated, Optional
+
+import typer
+
+from investbot.config import AppConfig, load_config
+from investbot.data import history
+from investbot.data.kraken_public import KrakenPublicClient
+from investbot.data.markets import resolve_pairs
+from investbot.data.store import CandleStore
+from investbot.logging_setup import setup_logging
+from investbot.strategy import registry
+
+app = typer.Typer(no_args_is_help=True, add_completion=False, help="Kraken paper-trading bot (no API keys).")
+
+ConfigOpt = Annotated[Optional[Path], typer.Option("--config", "-c", help="YAML config (default: config/config.yaml or $INVESTBOT_CONFIG)")]
+
+
+def _fmt_ts(ts: int | None) -> str:
+    return "-" if ts is None else datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
+
+
+def _to_ts(d: date) -> int:
+    return int(datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp())
+
+
+def _setup(config: Path | None) -> AppConfig:
+    try:
+        cfg = load_config(config)
+    except Exception as exc:  # show config errors without a traceback
+        typer.secho(f"Config error: {exc}", fg="red", err=True)
+        raise typer.Exit(2) from exc
+    setup_logging(cfg.storage.log_dir)
+    return cfg
+
+
+def _client(cfg: AppConfig) -> KrakenPublicClient:
+    e = cfg.exchange
+    return KrakenPublicClient(e.base_url, e.timeout_s, e.max_retries, e.min_request_interval_s)
+
+
+def _pairs_arg(cfg: AppConfig, pair: str | None) -> list[str]:
+    if pair is None:
+        return cfg.market.pairs
+    p = pair.upper()
+    if p not in cfg.market.pairs:
+        typer.secho(f"{p} is not in market.pairs {cfg.market.pairs}", fg="red", err=True)
+        raise typer.Exit(2)
+    return [p]
+
+
+@app.command("check-config")
+def check_config(config: ConfigOpt = None) -> None:
+    """Validate the YAML and print the effective configuration."""
+    cfg = _setup(config)
+    typer.echo(cfg.model_dump_json(indent=2))
+    typer.secho("Config OK", fg="green")
+
+
+@app.command()
+def strategies() -> None:
+    """List registered strategies and their parameters."""
+    for name in registry.available():
+        cls = registry.get_class(name)
+        typer.secho(name, bold=True)
+        for fname, f in cls.Params.model_fields.items():
+            typer.echo(f"  {fname} = {f.default!r}  {f.description or ''}")
+
+
+@app.command()
+def pairs(config: ConfigOpt = None) -> None:
+    """Show Kraken metadata (min order, precision) for the configured pairs."""
+    cfg = _setup(config)
+    with _client(cfg) as client:
+        for info in resolve_pairs(client, cfg.market.pairs).values():
+            typer.echo(
+                f"{info.symbol:10} altname={info.altname:8} ordermin={info.ordermin} "
+                f"costmin={info.costmin} price_dec={info.pair_decimals} lot_dec={info.lot_decimals}"
+            )
+
+
+@app.command("fetch-recent")
+def fetch_recent(config: ConfigOpt = None, pair: Annotated[Optional[str], typer.Option()] = None) -> None:
+    """Download the latest closed candles (up to 720) from Kraken's OHLC endpoint."""
+    cfg = _setup(config)
+    tf = cfg.market.timeframe_minutes
+    with _client(cfg) as client, CandleStore(cfg.storage.market_db) as store:
+        infos = resolve_pairs(client, _pairs_arg(cfg, pair))
+        for info in infos.values():
+            n = history.fetch_recent(client, store, info, tf)
+            typer.echo(f"{info.symbol}: {n} closed candles stored")
+
+
+@app.command("backfill-trades")
+def backfill_trades(
+    config: ConfigOpt = None,
+    pair: Annotated[Optional[str], typer.Option()] = None,
+    since: Annotated[Optional[datetime], typer.Option(formats=["%Y-%m-%d"], help="Default: backtest.start")] = None,
+    max_requests: Annotated[Optional[int], typer.Option(help="Stop after N API calls (resume later)")] = None,
+) -> None:
+    """Rebuild historical candles from public trades. Slow but resumable."""
+    cfg = _setup(config)
+    tf = cfg.market.timeframe_minutes
+    start_ts = _to_ts((since.date() if since else cfg.backtest.start))
+
+    def report(p: history.BackfillProgress) -> None:
+        if p.requests % 25 == 0 or p.done:
+            typer.echo(f"  requests={p.requests} trades={p.trades} candles={p.candles_written} reached={_fmt_ts(p.reached_ts)}")
+
+    with _client(cfg) as client, CandleStore(cfg.storage.market_db) as store:
+        for info in resolve_pairs(client, _pairs_arg(cfg, pair)).values():
+            typer.secho(f"{info.symbol}: backfilling from {_fmt_ts(start_ts)}", bold=True)
+            res = history.backfill_trades(
+                client, store, info, tf, start_ts, max_requests=max_requests, on_progress=report
+            )
+            state = "done" if res.done else "paused (run again to resume)"
+            typer.echo(f"{info.symbol}: {state}, {res.candles_written} candles written")
+
+
+@app.command("import-csv")
+def import_csv(
+    file: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="Kraken OHLCVT file, e.g. XBTEUR_240.csv")],
+    pair: Annotated[str, typer.Option(help="Pair symbol, e.g. BTC/EUR")],
+    config: ConfigOpt = None,
+) -> None:
+    """Import a Kraken OHLCVT CSV file for the configured timeframe."""
+    cfg = _setup(config)
+    tf = cfg.market.timeframe_minutes
+    symbol = _pairs_arg(cfg, pair)[0]
+    with CandleStore(cfg.storage.market_db) as store:
+        n = history.import_kraken_csv(file, store, symbol, tf, start_ts=_to_ts(cfg.backtest.start))
+    typer.echo(f"{symbol}: {n} candles imported from {file.name}")
+
+
+@app.command("data-status")
+def data_status(config: ConfigOpt = None, show_gaps: Annotated[bool, typer.Option("--gaps")] = False) -> None:
+    """Show stored candle coverage and gaps per pair."""
+    cfg = _setup(config)
+    tf = cfg.market.timeframe_minutes
+    with CandleStore(cfg.storage.market_db) as store:
+        for symbol in cfg.market.pairs:
+            c = store.coverage(symbol, tf)
+            typer.echo(
+                f"{symbol:10} {cfg.market.timeframe}: {c.count} candles  "
+                f"{_fmt_ts(c.first_ts)} -> {_fmt_ts(c.last_ts)}  missing={c.missing}"
+            )
+            if show_gaps:
+                for first_missing, n in store.gaps(symbol, tf)[:50]:
+                    typer.echo(f"    gap at {_fmt_ts(first_missing)}: {n} candles")
+
+
+if __name__ == "__main__":
+    app()

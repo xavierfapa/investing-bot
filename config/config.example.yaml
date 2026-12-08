@@ -1,0 +1,50 @@
+# investbot configuration (phase 1: paper trading only, no API keys).
+# Copy to config/config.yaml and edit. Percentages are percents: 10 = 10 %.
+# Secrets come from environment variables, never from this file (see .env.example).
+
+mode: paper
+
+exchange:
+  base_url: https://api.kraken.com
+  timeout_s: 10
+  max_retries: 5
+  min_request_interval_s: 1.0   # spacing between public API calls
+
+market:
+  pairs: [BTC/EUR, ETH/EUR]
+  timeframe: 4h                 # 1m 5m 15m 30m 1h 4h 1d 1w 15d
+
+strategy:
+  name: ma_cross                # any registered strategy: `investbot strategies`
+  params:
+    fast: 20
+    slow: 50
+    ma_type: sma                # sma | ema
+
+portfolio:
+  initial_capital: 1000
+  quote_currency: EUR
+
+fees:
+  taker_pct: 0.40
+  maker_pct: 0.25
+  slippage_bps: 5
+
+risk:
+  max_position_pct: 10          # max % of equity committed per trade
+  stop_loss_pct: 8              # per position, from the entry price
+  daily_loss_limit_pct: 3       # no new entries for the rest of the UTC day
+  max_drawdown_pct: 20          # kill switch: bot stops until manually re-enabled
+  max_open_positions: 2
+
+backtest:
+  start: 2022-12-01             # ~4 years
+  end: null                     # null = up to the latest stored candle
+
+storage:
+  data_dir: data
+
+notifications:
+  telegram:
+    enabled: false              # needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID
+    notify_on: [risk_limit, bot_stopped, error]
