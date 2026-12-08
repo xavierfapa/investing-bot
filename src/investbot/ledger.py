@@ -77,14 +77,20 @@ class LedgerError(RuntimeError):
 
 
 class Ledger(Recorder):
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, readonly: bool = False):
+        """`readonly=True` (dashboard) never writes: no schema creation, SQLite read-only mode."""
         self.path = Path(path)
+        self.session_id: int | None = None
+        if readonly:
+            if not self.path.exists():
+                raise FileNotFoundError(self.path)
+            self._db = sqlite3.connect(f"{self.path.resolve().as_uri()}?mode=ro", uri=True)
+            return
         if str(path) != ":memory:":
             self.path.parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(str(path))
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(_SCHEMA)
-        self.session_id: int | None = None
 
     def close(self) -> None:
         self._db.close()

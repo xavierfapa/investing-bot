@@ -392,5 +392,39 @@ def notify_test(config: ConfigOpt = None) -> None:
     typer.secho("Test message sent", fg="green")
 
 
+@app.command()
+def dashboard(
+    config: ConfigOpt = None,
+    port: Annotated[int, typer.Option(help="Port to listen on")] = 8501,
+    address: Annotated[str, typer.Option(help="Interface: 127.0.0.1 locally, 0.0.0.0 inside Docker")] = "127.0.0.1",
+) -> None:
+    """Start the web dashboard (needs DASHBOARD_PASSWORD and the `dashboard` extra)."""
+    import os
+    import subprocess
+    import sys
+
+    from investbot.config import resolve_config_path
+    from investbot.dashboard import auth
+
+    try:
+        import streamlit  # noqa: F401
+    except ImportError:
+        typer.secho('Streamlit is not installed: pip install -e ".[dashboard]"', fg="red", err=True)
+        raise typer.Exit(2) from None
+    problem = auth.password_problem(auth.configured_password())
+    if problem:
+        typer.secho(problem, fg="red", err=True)
+        raise typer.Exit(2)
+    cfg_path = resolve_config_path(config).resolve()
+    _setup(cfg_path)  # validate before starting the server
+    app_file = Path(__file__).parent / "dashboard" / "app.py"
+    env = {**os.environ, "INVESTBOT_CONFIG": str(cfg_path)}
+    cmd = [sys.executable, "-m", "streamlit", "run", str(app_file),
+           "--server.port", str(port), "--server.address", address, "--server.headless", "true",
+           "--browser.gatherUsageStats", "false", "--server.enableXsrfProtection", "true",
+           "--client.toolbarMode", "minimal"]
+    raise typer.Exit(subprocess.call(cmd, env=env))
+
+
 if __name__ == "__main__":
     app()

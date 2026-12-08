@@ -30,6 +30,7 @@ copy config\config.example.yaml config\config.yaml
 | `investbot notify-test` | Envia un missatge de prova per Telegram |
 | `investbot risk-status` | Estat del risc: kill switch, bloqueig diari, stops |
 | `investbot reactivate --yes` | Reactiva el bot després d'una aturada per drawdown màxim |
+| `investbot dashboard` | Tauler web (Streamlit) a <http://127.0.0.1:8501>; necessita `DASHBOARD_PASSWORD` |
 
 ## Dades històriques (4 anys)
 
@@ -112,11 +113,26 @@ Totes les ordres passen pel gestor de risc (`risk:` al YAML):
 No cal tocar res més: el registre la descobreix sola, el YAML en valida els paràmetres,
 i el nom de l'estratègia quedarà registrat a cada operació.
 
+## Tauler web
+
+```powershell
+.venv\Scripts\python -m pip install -e ".[dashboard]"
+$env:DASHBOARD_PASSWORD = "una-contrasenya-llarga"
+investbot dashboard
+```
+
+Llegeix `data/ledger.sqlite` en mode només lectura (pot funcionar mentre el bot opera) i mostra:
+estat del bot, equity i drawdown contra buy & hold, mètriques, posicions obertes amb distància al stop,
+historial d'operacions filtrable i descarregable en CSV, senyals, rebuigs, esdeveniments de risc,
+sessions i els informes de backtest. S'actualitza sol cada minut. Sense contrasenya (mínim 12
+caràcters) no mostra res.
+
 ## Desplegament
 
 `Dockerfile` i `docker-compose.yml` per fer córrer el bot en un VPS: usuari sense privilegis, imatge de
 només lectura, reinici automàtic, healthcheck i dades persistents a `data/`. Les versions exactes de les
-dependències són a `constraints.txt`. Guia pas a pas: [deploy/README-vps.md](deploy/README-vps.md).
+dependències són a `constraints.txt`. El tauler és un segon servei (`dashboard`), accessible per túnel SSH
+o amb HTTPS automàtic via Caddy (`--profile https`). Guia pas a pas: [deploy/README-vps.md](deploy/README-vps.md).
 
 ## Full de ruta
 
@@ -126,4 +142,4 @@ dependències són a `constraints.txt`. Guia pas a pas: [deploy/README-vps.md](d
 4. ✅ Motor de backtest + informe (vs. buy & hold)
 5. ✅ Paper trading en viu + registre persistent (SQLite) + avisos per Telegram
 6. ✅ Docker + desplegament al VPS (Ubuntu 24.04)
-7. Tauler web (Streamlit) amb contrasenya
+7. ✅ Tauler web (Streamlit) amb contrasenya, HTTPS amb Caddy

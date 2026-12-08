@@ -1,47 +1,110 @@
 # investbot on a VPS. See deploy/README-vps.md.
 #
-#   docker compose up -d --build        start (or update) the paper bot
+#   docker compose up -d --build        start (or update) the paper bot and the dashboard
 #   docker compose logs -f bot          follow the logs
 #   docker compose run --rm bot status  any CLI command, e.g. status, backtest, reactivate --yes
+#   docker compose --profile https up -d  also start Caddy (HTTPS for the dashboard)
 #   docker compose down                 stop
+
+x-hardening: &hardening
+  init: true                        # forwards SIGTERM cleanly and reaps processes
+  read_only: true                   # the image is immutable; only data/ and /tmp are writable
+  tmpfs:
+    - /tmp
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+x-build: &build
+  context: .
+  args:
+    UID: ${BOT_UID:-1000}
+    GID: ${BOT_GID:-1000}
 
 services:
   bot:
+    <<: *hardening
     build:
-      context: .
-      args:
-        UID: ${BOT_UID:-1000}
-        GID: ${BOT_GID:-1000}
+      <<: *build
+      target: bot
     image: investbot:latest
     container_name: investbot
     command: ["paper"]
     restart: unless-stopped
-    init: true                      # forwards SIGTERM cleanly and reaps processes
     stop_grace_period: 30s          # time to finish a cycle and record the stop
     env_file:
       - path: .env
-        required: false             # only Telegram secrets live here
+        required: false             # Telegram secrets live here
     environment:
       TZ: UTC
     volumes:
       - ./data:/app/data
       - ./config/config.yaml:/app/config/config.yaml:ro
-    read_only: true                 # the image is immutable; only data/ and /tmp are writable
-    tmpfs:
-      - /tmp
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
     mem_limit: 512m
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
     healthcheck:
       test: ["CMD", "investbot", "healthcheck"]
       interval: 60s
       timeout: 15s
       start_period: 180s
       retries: 3
+
+  dashboard:
+    <<: *hardening
+    build:
+      <<: *build
+      target: dashboard
+    image: investbot-dashboard:latest
+    container_name: investbot-dashboard
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false             # DASHBOARD_PASSWORD (required: it refuses to start without it)
+    environment:
+      TZ: UTC
+      HOME: /tmp
+    # Only on the VPS loopback: reach it through Caddy (HTTPS) or an SSH tunnel.
+    ports:
+      - "127.0.0.1:8501:8501"
+    volumes:
+      - ./data:/app/data            # read-only access is enforced in code; SQLite WAL needs the dir writable
+      - ./config/config.yaml:/app/config/config.yaml:ro
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=5)"]
+      interval: 60s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
+
+  caddy:
+    profiles: ["https"]
+    image: caddy:2-alpine
+    container_name: investbot-caddy
+    restart: unless-stopped
+    depends_on:
+      - dashboard
+    environment:
+      DASHBOARD_DOMAIN: ${DASHBOARD_DOMAIN:-}     # set it in .env (e.g. bot.example.com)
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  caddy_data:
+  caddy_config:

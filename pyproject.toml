@@ -18,6 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
+dashboard = ["streamlit>=1.46", "altair>=5.0"]
 
 [project.scripts]
 investbot = "investbot.cli:app"
