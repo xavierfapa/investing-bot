@@ -17,7 +17,7 @@ copy config\config.example.yaml config\config.yaml
 |---|---|
 | `investbot check-config` | Valida el YAML i mostra la configuració efectiva |
 | `investbot strategies` | Llista les estratègies registrades i els seus paràmetres |
-| `investbot pairs` | Metadades de Kraken dels parells (ordre mínima, precisió) |
+| `investbot pairs` | Metadades de Kraken dels parells (ordre mínima, precisió); les desa per treballar sense xarxa |
 | `investbot fetch-recent` | Descarrega les últimes 720 espelmes tancades (OHLC) |
 | `investbot backfill-trades` | Reconstrueix l'històric a partir dels trades públics. Lent però reprenible |
 | `investbot import-csv FITXER --pair BTC/EUR` | Importa un fitxer OHLCVT de Kraken |
@@ -37,6 +37,15 @@ L'endpoint OHLC de Kraken només retorna les últimes 720 espelmes (~120 dies a 
 
 Les dades es desen a `data/market.sqlite`. Només s'hi guarden espelmes **tancades**.
 
+## Simulació d'execució
+
+- Ordres a mercat: sempre comissió *taker* (0,40 %) en EUR i lliscament (5 pb) en contra.
+- Quantitats arrodonides cap avall a la precisió de Kraken; es rebutgen ordres per sota de
+  `ordermin` (quantitat) o `costmin` (import). Si no hi ha prou efectiu, la compra es redueix.
+- Només llarg: no es pot vendre el que no es té.
+- Cada ordre, execució i operació tancada porta el nom de l'estratègia i el motiu.
+- El PnL de cada operació és net: inclou la comissió d'entrada i la de sortida.
+
 ## Afegir una estratègia
 
 1. Crea `src/investbot/strategy/la_meva.py`.
@@ -49,7 +58,7 @@ i el nom de l'estratègia quedarà registrat a cada operació.
 ## Full de ruta
 
 1. ✅ Esquelet, configuració, client públic de Kraken, històric
-2. Cartera, comissions i broker simulat
+2. ✅ Cartera, comissions i broker simulat
 3. Gestor de risc (mida per operació, stop-loss, límit diari, drawdown màxim amb kill switch)
 4. Motor de backtest + informe (vs. buy & hold)
 5. Paper trading en viu + registre persistent (SQLite) + avisos per Telegram

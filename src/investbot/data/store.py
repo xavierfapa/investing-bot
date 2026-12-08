@@ -6,12 +6,17 @@ seconds. Writes are upserts, so every download can be safely repeated.
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import sqlite3
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
 import pandas as pd
+
+from investbot.data.markets import PairInfo
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS candles (
@@ -26,6 +31,11 @@ CREATE TABLE IF NOT EXISTS candles (
     trades    INTEGER,
     source    TEXT    NOT NULL,      -- ohlc | trades | csv
     PRIMARY KEY (pair, timeframe, ts)
+);
+CREATE TABLE IF NOT EXISTS pairs (
+    symbol    TEXT PRIMARY KEY,
+    info      TEXT NOT NULL,         -- PairInfo as JSON
+    updated   INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS fetch_state (
     pair      TEXT    NOT NULL,
@@ -137,3 +147,21 @@ class CandleStore:
             self._db.execute(
                 "INSERT OR REPLACE INTO fetch_state VALUES (?,?,?,?)", (pair, timeframe, job, cursor)
             )
+
+    def save_pairs(self, infos: Iterable[PairInfo]) -> None:
+        now = int(time.time())
+        with self._db:
+            self._db.executemany(
+                "INSERT OR REPLACE INTO pairs VALUES (?,?,?)",
+                [(i.symbol, json.dumps(dataclasses.asdict(i)), now) for i in infos],
+            )
+
+    def load_pairs(self, symbols: Iterable[str]) -> dict[str, PairInfo]:
+        """Kraken metadata saved by an earlier online command (for offline backtests)."""
+        out: dict[str, PairInfo] = {}
+        for sym in symbols:
+            row = self._db.execute("SELECT info FROM pairs WHERE symbol=?", (sym,)).fetchone()
+            if row is None:
+                raise KeyError(f"No Kraken metadata stored for {sym}; run `investbot pairs` once online")
+            out[sym] = PairInfo(**json.loads(row[0]))
+        return out

@@ -74,10 +74,12 @@ def strategies() -> None:
 
 @app.command()
 def pairs(config: ConfigOpt = None) -> None:
-    """Show Kraken metadata (min order, precision) for the configured pairs."""
+    """Show and store Kraken metadata (min order, precision) for the configured pairs."""
     cfg = _setup(config)
-    with _client(cfg) as client:
-        for info in resolve_pairs(client, cfg.market.pairs).values():
+    with _client(cfg) as client, CandleStore(cfg.storage.market_db) as store:
+        infos = resolve_pairs(client, cfg.market.pairs)
+        store.save_pairs(infos.values())
+        for info in infos.values():
             typer.echo(
                 f"{info.symbol:10} altname={info.altname:8} ordermin={info.ordermin} "
                 f"costmin={info.costmin} price_dec={info.pair_decimals} lot_dec={info.lot_decimals}"
@@ -91,6 +93,7 @@ def fetch_recent(config: ConfigOpt = None, pair: Annotated[Optional[str], typer.
     tf = cfg.market.timeframe_minutes
     with _client(cfg) as client, CandleStore(cfg.storage.market_db) as store:
         infos = resolve_pairs(client, _pairs_arg(cfg, pair))
+        store.save_pairs(infos.values())
         for info in infos.values():
             n = history.fetch_recent(client, store, info, tf)
             typer.echo(f"{info.symbol}: {n} closed candles stored")
