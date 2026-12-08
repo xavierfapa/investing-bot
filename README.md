@@ -11,7 +11,7 @@ python -m venv .venv
 copy config\config.example.yaml config\config.yaml
 ```
 
-## Ordres (fita 1)
+## Ordres
 
 | Ordre | Què fa |
 |---|---|
@@ -22,6 +22,8 @@ copy config\config.example.yaml config\config.yaml
 | `investbot backfill-trades` | Reconstrueix l'històric a partir dels trades públics. Lent però reprenible |
 | `investbot import-csv FITXER --pair BTC/EUR` | Importa un fitxer OHLCVT de Kraken |
 | `investbot data-status --gaps` | Cobertura de dades i forats |
+| `investbot risk-status` | Estat del risc: kill switch, bloqueig diari, stops |
+| `investbot reactivate --yes` | Reactiva el bot després d'una aturada per drawdown màxim |
 
 ## Dades històriques (4 anys)
 
@@ -46,6 +48,21 @@ Les dades es desen a `data/market.sqlite`. Només s'hi guarden espelmes **tancad
 - Cada ordre, execució i operació tancada porta el nom de l'estratègia i el motiu.
 - El PnL de cada operació és net: inclou la comissió d'entrada i la de sortida.
 
+## Gestió de risc
+
+Totes les ordres passen pel gestor de risc (`risk:` al YAML):
+
+- **Mida:** cada entrada és el `max_position_pct` (10 %) de l'equity actual; una posició per parell,
+  com a molt `max_open_positions`.
+- **Stop-loss:** un `stop_loss_pct` (8 %) per sota del preu d'entrada executat. Salta quan el mínim
+  d'una espelma el toca i s'executa al nivell de l'stop, o a l'obertura si el preu ha obert per sota.
+- **Límit diari:** si l'equity cau un `daily_loss_limit_pct` (3 %) respecte de l'inici del dia UTC,
+  no s'obren posicions fins l'endemà. Avís per Telegram.
+- **Drawdown màxim (kill switch):** si l'equity cau un `max_drawdown_pct` (20 %) des del màxim, el bot
+  s'atura, tanca les posicions (`kill_switch_action`) i no torna a operar fins a `investbot reactivate --yes`.
+  L'aturada es desa a `data/risk_state.json` i sobreviu als reinicis. Avís per Telegram.
+- Les sortides mai es bloquegen.
+
 ## Afegir una estratègia
 
 1. Crea `src/investbot/strategy/la_meva.py`.
@@ -59,7 +76,7 @@ i el nom de l'estratègia quedarà registrat a cada operació.
 
 1. ✅ Esquelet, configuració, client públic de Kraken, històric
 2. ✅ Cartera, comissions i broker simulat
-3. Gestor de risc (mida per operació, stop-loss, límit diari, drawdown màxim amb kill switch)
+3. ✅ Gestor de risc (mida per operació, stop-loss, límit diari, drawdown màxim amb kill switch)
 4. Motor de backtest + informe (vs. buy & hold)
 5. Paper trading en viu + registre persistent (SQLite) + avisos per Telegram
 6. Docker + desplegament al VPS (Ubuntu 24.04)

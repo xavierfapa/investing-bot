@@ -14,6 +14,7 @@ from investbot.data.kraken_public import KrakenPublicClient
 from investbot.data.markets import resolve_pairs
 from investbot.data.store import CandleStore
 from investbot.logging_setup import setup_logging
+from investbot.risk import RiskManager, RiskStateFile
 from investbot.strategy import registry
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help="Kraken paper-trading bot (no API keys).")
@@ -155,6 +156,43 @@ def data_status(config: ConfigOpt = None, show_gaps: Annotated[bool, typer.Optio
             if show_gaps:
                 for first_missing, n in store.gaps(symbol, tf)[:50]:
                     typer.echo(f"    gap at {_fmt_ts(first_missing)}: {n} candles")
+
+
+@app.command("risk-status")
+def risk_status(config: ConfigOpt = None) -> None:
+    """Show the persisted risk state (kill switch, daily block, stops)."""
+    cfg = _setup(config)
+    st = RiskStateFile(cfg.storage.risk_state).load()
+    if st.halted:
+        typer.secho(f"HALTED since {_fmt_ts(st.halted_ts)}: {st.halted_reason}", fg="red", bold=True)
+    else:
+        typer.secho("Running (kill switch not triggered)", fg="green")
+    typer.echo(f"daily block: {'yes' if st.daily_blocked else 'no'} (day {st.day or '-'}, start equity {st.day_start_equity})")
+    typer.echo(f"peak equity: {st.peak_equity}")
+    for pair, stop in sorted(st.stops.items()):
+        typer.echo(f"stop {pair}: {stop:.2f}")
+
+
+@app.command()
+def reactivate(
+    config: ConfigOpt = None,
+    yes: Annotated[bool, typer.Option("--yes", help="Confirm the reactivation")] = False,
+) -> None:
+    """Clear the kill switch after a max-drawdown halt (manual action)."""
+    cfg = _setup(config)
+    f = RiskStateFile(cfg.storage.risk_state)
+    st = f.load()
+    if not st.halted:
+        typer.echo("The bot is not halted; nothing to do.")
+        return
+    typer.secho(f"Halted since {_fmt_ts(st.halted_ts)}: {st.halted_reason}", fg="yellow")
+    if not yes:
+        typer.echo("Run again with --yes to reactivate. The drawdown peak will restart from current equity.")
+        raise typer.Exit(1)
+    rm = RiskManager(cfg.risk, st)
+    event = rm.reactivate(int(datetime.now(tz=timezone.utc).timestamp()))
+    f.save(rm.state)
+    typer.secho(f"Reactivated. {event.detail}", fg="green")
 
 
 if __name__ == "__main__":

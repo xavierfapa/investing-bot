@@ -100,6 +100,8 @@ class RiskConfig(_Strict):
     daily_loss_limit_pct: float = Field(gt=0, le=100)
     max_drawdown_pct: float = Field(gt=0, le=100)
     max_open_positions: int = Field(2, ge=1)
+    # What the kill switch does with open positions when max drawdown is hit.
+    kill_switch_action: Literal["close_positions", "hold_positions"] = "close_positions"
 
 
 class BacktestConfig(_Strict):
@@ -123,6 +125,10 @@ class StorageConfig(_Strict):
     @property
     def ledger_db(self) -> Path:
         return self.data_dir / "ledger.sqlite"
+
+    @property
+    def risk_state(self) -> Path:
+        return self.data_dir / "risk_state.json"
 
     @property
     def log_dir(self) -> Path:
