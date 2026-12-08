@@ -250,5 +250,65 @@ def backtest(
     typer.echo(f"Report: {report}")
 
 
+@app.command()
+def paper(
+    config: ConfigOpt = None,
+    cycles: Annotated[Optional[int], typer.Option(help="Stop after N polls (default: run forever)")] = None,
+) -> None:
+    """Run the live paper-trading bot (real Kraken prices, simulated orders)."""
+    from investbot.engine.live import LiveTrader, install_signal_handlers
+    from investbot.ledger import Ledger
+    from investbot.notify import build_notifier
+
+    cfg = _setup(config)
+    with _client(cfg) as client, CandleStore(cfg.storage.market_db) as store:
+        ledger = Ledger(cfg.storage.ledger_db)
+        try:
+            trader = LiveTrader(cfg, client, store, ledger, RiskStateFile(cfg.storage.risk_state),
+                                build_notifier(cfg.notifications.telegram))
+            install_signal_handlers(trader)
+            trader.run(max_cycles=cycles)
+        finally:
+            ledger.close()
+
+
+@app.command()
+def status(config: ConfigOpt = None, trades: Annotated[int, typer.Option(help="Last N closed trades")] = 10) -> None:
+    """Show the paper account: equity, positions, stops and recent trades."""
+    from investbot.ledger import Ledger
+
+    cfg = _setup(config)
+    if not cfg.storage.ledger_db.exists():
+        typer.echo("No paper account yet: run `investbot paper` first.")
+        raise typer.Exit(1)
+    ledger = Ledger(cfg.storage.ledger_db)
+    try:
+        acc = ledger.account()
+        hb = ledger.get("heartbeat") or {}
+        pf = ledger.rebuild_portfolio()
+        cur = acc["quote_currency"]
+        typer.secho(f"Paper account since {_fmt_ts(acc['created_ts'])}, initial {acc['initial_capital']:.2f} {cur}", bold=True)
+        if hb:
+            age = int(datetime.now(tz=timezone.utc).timestamp()) - hb["ts"]
+            eq = hb["equity"]
+            typer.echo(f"equity {eq:.2f} {cur} ({(eq / acc['initial_capital'] - 1) * 100:+.2f} %), cash {pf.cash:.2f}, "
+                       f"last heartbeat {_fmt_ts(hb['ts'])} ({age}s ago), strategy {hb.get('strategy')}")
+            if hb.get("halted"):
+                typer.secho("HALTED by kill switch: run `investbot reactivate --yes` to resume", fg="red")
+            if hb.get("daily_blocked"):
+                typer.secho("Daily loss limit reached: no new entries today", fg="yellow")
+        for pair, pos in sorted(pf.positions.items()):
+            price = (hb.get("prices") or {}).get(pair)
+            stop = (hb.get("stops") or {}).get(pair)
+            pnl = f"{(price * pos.quantity - pos.cost_basis):+.2f}" if price else "?"
+            typer.echo(f"  {pair}: {pos.quantity} @ {pos.avg_entry_price:.2f} (now {price}, stop {stop and round(stop, 2)}, "
+                       f"PnL {pnl}) [{pos.strategy}]")
+        typer.echo(f"realized PnL {pf.realized_pnl:+.2f}, fees {pf.fees_paid:.2f}, closed trades {len(pf.closed_trades)}")
+        for t in pf.closed_trades[-trades:]:
+            typer.echo(f"  {_fmt_ts(t.exit_ts)} {t.pair} {t.pnl:+.2f} ({t.pnl_pct:+.2f} %) {t.exit_reason} [{t.strategy}]")
+    finally:
+        ledger.close()
+
+
 if __name__ == "__main__":
     app()

@@ -136,3 +136,8 @@ class KrakenPublicClient:
         last = int(result.pop("last"))
         (rows,) = result.values()
         return rows, last
+
+    def ticker(self, pairs: list[str]) -> dict[str, float]:
+        """Last trade price per pair. Keys are Kraken REST keys (e.g. XXBTZEUR)."""
+        result = self._get("Ticker", {"pair": ",".join(pairs)})
+        return {key: float(info["c"][0]) for key, info in result.items()}

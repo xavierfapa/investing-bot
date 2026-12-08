@@ -57,7 +57,9 @@ class RiskManager:
         events: list[RiskEvent] = []
 
         day = utc_day(ts)
-        if day != s.day:
+        # Only move forward: the live bot may replay an older candle after a
+        # newer poll, and that must not reopen a past day.
+        if s.day is None or day > s.day:
             s.day = day
             s.day_start_equity = equity
             if s.daily_blocked:

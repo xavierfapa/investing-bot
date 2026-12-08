@@ -104,6 +104,16 @@ class RiskConfig(_Strict):
     kill_switch_action: Literal["close_positions", "hold_positions"] = "close_positions"
 
 
+class LiveConfig(_Strict):
+    # How often the paper bot wakes up: checks stops against the current
+    # price and looks for newly closed candles.
+    poll_interval_s: float = Field(60, ge=5)
+    # Wait this long after a candle's close before fetching it from Kraken.
+    candle_close_delay_s: float = Field(15, ge=0)
+    # Send an "error" notification after this many consecutive failed cycles.
+    error_alert_after: int = Field(5, ge=1)
+
+
 class BacktestConfig(_Strict):
     start: date
     end: date | None = None
@@ -164,6 +174,7 @@ class AppConfig(_Strict):
     fees: FeesConfig = FeesConfig()
     risk: RiskConfig
     backtest: BacktestConfig
+    live: LiveConfig = LiveConfig()
     storage: StorageConfig = StorageConfig()
     notifications: NotificationsConfig = NotificationsConfig()
 

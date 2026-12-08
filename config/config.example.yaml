@@ -42,6 +42,11 @@ backtest:
   start: 2022-12-01             # ~4 years
   end: null                     # null = up to the latest stored candle
 
+live:
+  poll_interval_s: 60           # check stops and new candles every minute
+  candle_close_delay_s: 15      # let Kraken finalise a candle before reading it
+  error_alert_after: 5          # Telegram "error" after 5 failed cycles in a row
+
 storage:
   data_dir: data
 

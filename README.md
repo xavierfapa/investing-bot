@@ -23,6 +23,8 @@ copy config\config.example.yaml config\config.yaml
 | `investbot import-csv FITXER --pair BTC/EUR` | Importa un fitxer OHLCVT de Kraken |
 | `investbot data-status --gaps` | Cobertura de dades i forats |
 | `investbot backtest [--start AAAA-MM-DD] [--end ...]` | Backtest amb les dades desades; informe a `data/reports/` |
+| `investbot paper [--cycles N]` | Bot de paper trading en viu (preus reals, ordres simulades) |
+| `investbot status` | Compte de paper: equity, posicions, stops i últimes operacions |
 | `investbot risk-status` | Estat del risc: kill switch, bloqueig diari, stops |
 | `investbot reactivate --yes` | Reactiva el bot després d'una aturada per drawdown màxim |
 
@@ -60,6 +62,29 @@ Les dades es desen a `data/market.sqlite`. Només s'hi guarden espelmes **tancad
   i amb les mateixes comissions, i inclou `summary.json`, `equity.csv`, `trades.csv`, `fills.csv`,
   `risk_events.csv` i `signals.csv`.
 
+## Paper trading en viu
+
+`investbot paper` es desperta cada `live.poll_interval_s` (60 s):
+
+1. Llegeix el preu actual de cada parell (endpoint públic *Ticker*).
+2. Revisa els stop-loss amb aquest preu, i els límits de risc amb la cartera valorada a aquest preu:
+   el kill switch no espera al tancament de l'espelma.
+3. Quan tanca una espelma de 4h, la llegeix (endpoint *OHLC*) i executa els mateixos passos que el
+   backtest. Les ordres decidides s'executen al preu actual.
+4. Desa les ordres pendents, l'última espelma processada i l'estat del risc.
+
+Tot queda a `data/ledger.sqlite`: senyals, execucions, operacions tancades, ordres rebutjades,
+esdeveniments de risc i valor de la cartera a cada tancament, sempre amb el nom de l'estratègia.
+
+- **Primer arrencada:** només registra l'última espelma tancada i comença a operar a la següent.
+- **Reinicis:** la cartera es reconstrueix a partir de les execucions del registre. Si el bot ha estat
+  aturat, les espelmes perdudes es processen en ordre, com al backtest.
+- **Capital:** el compte guarda el capital inicial del primer arrencada. Per començar un compte nou,
+  atura el bot i esborra `data/ledger.sqlite` i `data/risk_state.json`.
+- **Telegram** (`notifications.telegram.enabled: true` i les variables `TELEGRAM_BOT_TOKEN` i
+  `TELEGRAM_CHAT_ID`): límit diari, kill switch, aturada del procés i errors repetits. Les operacions
+  no s'avisen: es veuen al tauler.
+
 ## Gestió de risc
 
 Totes les ordres passen pel gestor de risc (`risk:` al YAML):
@@ -90,6 +115,6 @@ i el nom de l'estratègia quedarà registrat a cada operació.
 2. ✅ Cartera, comissions i broker simulat
 3. ✅ Gestor de risc (mida per operació, stop-loss, límit diari, drawdown màxim amb kill switch)
 4. ✅ Motor de backtest + informe (vs. buy & hold)
-5. Paper trading en viu + registre persistent (SQLite) + avisos per Telegram
+5. ✅ Paper trading en viu + registre persistent (SQLite) + avisos per Telegram
 6. Docker + desplegament al VPS (Ubuntu 24.04)
 7. Tauler web (Streamlit) amb contrasenya

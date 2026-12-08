@@ -84,14 +84,16 @@ class Engine:
                 fills.append(fill)
         return fills
 
-    def check_stops(self, ts: int, pair: str, candle_open: float, candle_low: float) -> Fill | None:
+    def check_stops(self, ts: int, pair: str, candle_open: float, candle_low: float) -> RiskEvent | None:
+        """Sell `pair` if its stop was touched. Returns the stop-loss event, if any."""
         hit = self.risk.check_stop(pair, candle_open, candle_low, ts, self.strategy_name)
         if hit is None:
             return None
         order, ref, event = hit
         self.recorder.risk_event(event)
         self.pending.pop(pair, None)  # a queued exit is now moot
-        return self._execute(order, ref, ts)
+        self._execute(order, ref, ts)
+        return event
 
     # -- decisions --------------------------------------------------------
 
@@ -103,6 +105,22 @@ class Engine:
         self.recorder.equity(snap)
         return snap.equity
 
+    def apply_risk(self, ts: int) -> list[RiskEvent]:
+        """Mark equity at `last_prices`, update risk limits, run the kill switch.
+
+        Called at every candle close; the live bot also calls it on every poll.
+        """
+        equity = self.portfolio.equity(self.last_prices)
+        events = self.risk.on_equity(ts, equity)
+        for ev in events:
+            self.recorder.risk_event(ev)
+        if any(ev.kind is RiskEventKind.KILL_SWITCH for ev in events):
+            self.pending = {p: o for p, o in self.pending.items() if o.side is Side.SELL}
+            for order in self.risk.liquidation_orders(self.portfolio, ts, self.strategy_name):
+                self.pending.pop(order.pair, None)
+                self._execute(order, self.last_prices[order.pair], ts)
+        return events
+
     def close_candle(self, ts_close: int, windows: Mapping[str, pd.DataFrame]) -> list[RiskEvent]:
         """Process the candle(s) that just closed at `ts_close`.
 
@@ -113,17 +131,8 @@ class Engine:
         for pair, df in windows.items():
             self.last_prices[pair] = float(df["close"].iloc[-1])
 
+        events = self.apply_risk(ts_close)
         equity = self.portfolio.equity(self.last_prices)
-        events = self.risk.on_equity(ts_close, equity)
-        for ev in events:
-            self.recorder.risk_event(ev)
-
-        if any(ev.kind is RiskEventKind.KILL_SWITCH for ev in events):
-            self.pending = {p: o for p, o in self.pending.items() if o.side is Side.SELL}
-            for order in self.risk.liquidation_orders(self.portfolio, ts_close, self.strategy_name):
-                self.pending.pop(order.pair, None)
-                self._execute(order, self.last_prices[order.pair], ts_close)
-            equity = self.portfolio.equity(self.last_prices)
 
         for pair in sorted(windows):
             sig = self.strategy.on_candle(pair, windows[pair])
