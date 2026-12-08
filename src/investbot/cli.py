@@ -310,5 +310,87 @@ def status(config: ConfigOpt = None, trades: Annotated[int, typer.Option(help="L
         ledger.close()
 
 
+@app.command()
+def healthcheck(config: ConfigOpt = None) -> None:
+    """Exit 0 if the paper bot wrote a heartbeat recently (for Docker)."""
+    import time as _time
+
+    from investbot.config import load_config
+    from investbot.ledger import Ledger
+
+    try:
+        cfg = load_config(config)  # no logging setup: this runs every minute
+        if not cfg.storage.ledger_db.exists():
+            raise RuntimeError("no ledger yet")
+        ledger = Ledger(cfg.storage.ledger_db)
+        try:
+            hb = ledger.get("heartbeat")
+        finally:
+            ledger.close()
+        if not hb:
+            raise RuntimeError("no heartbeat yet")
+        age = int(_time.time()) - int(hb["ts"])
+        limit = 5 * cfg.live.poll_interval_s + 120
+        if age > limit:
+            raise RuntimeError(f"heartbeat is {age}s old (limit {limit:.0f}s)")
+    except Exception as exc:
+        typer.echo(f"unhealthy: {exc}")
+        raise typer.Exit(1) from None
+    typer.echo(f"healthy: heartbeat {age}s ago{' (HALTED by kill switch)' if hb.get('halted') else ''}")
+
+
+@app.command()
+def backup(
+    config: ConfigOpt = None,
+    dest: Annotated[Optional[Path], typer.Option(help="Folder (default: data/backups)")] = None,
+    keep: Annotated[int, typer.Option(help="Backups to keep per database")] = 14,
+) -> None:
+    """Consistent copy of the SQLite databases and risk state, safe while the bot runs."""
+    import shutil
+    import sqlite3
+
+    cfg = _setup(config)
+    out = dest or cfg.storage.data_dir / "backups"
+    out.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%d_%H%M%S")
+    for db in (cfg.storage.ledger_db, cfg.storage.market_db):
+        if not db.exists():
+            continue
+        target = out / f"{db.stem}_{stamp}.sqlite"
+        src, dst = sqlite3.connect(db), sqlite3.connect(target)
+        try:
+            src.backup(dst)  # online backup API: consistent even during writes
+        finally:
+            src.close()
+            dst.close()
+        typer.echo(f"{db.name} -> {target}")
+        old = sorted(out.glob(f"{db.stem}_*.sqlite"))[:-keep] if keep > 0 else []
+        for f in old:
+            f.unlink()
+    if cfg.storage.risk_state.exists():
+        shutil.copy2(cfg.storage.risk_state, out / f"risk_state_{stamp}.json")
+        for f in sorted(out.glob("risk_state_*.json"))[:-keep] if keep > 0 else []:
+            f.unlink()
+
+
+@app.command("notify-test")
+def notify_test(config: ConfigOpt = None) -> None:
+    """Send a test Telegram message using the configured token and chat id."""
+    from investbot.notify import TelegramNotifier
+
+    cfg = _setup(config)
+    tg = cfg.notifications.telegram
+    if not tg.token or not tg.chat_id:
+        typer.secho("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set (see .env.example)", fg="red", err=True)
+        raise typer.Exit(2)
+    if not tg.enabled:
+        typer.secho("Note: notifications.telegram.enabled is false; the bot will not send alerts", fg="yellow")
+    ok = TelegramNotifier(tg.token, tg.chat_id, ["test"]).send("test", "Missatge de prova: les notificacions funcionen.")
+    if not ok:
+        typer.secho("Sending failed: check the token, the chat id, and that you have written to the bot first", fg="red")
+        raise typer.Exit(1)
+    typer.secho("Test message sent", fg="green")
+
+
 if __name__ == "__main__":
     app()

@@ -1,0 +1,26 @@
+# Exact runtime versions tested; applied as pip constraints in the Dockerfile.
+# Regenerate after upgrading dependencies.
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+certifi==2026.11.20
+colorama==0.4.6
+h11==0.16.0
+httpcore==1.0.9
+httpx==0.29.0
+idna==3.21
+markdown-it-py==4.3.0
+mdurl==0.1.2
+numpy==2.5.5
+pandas==3.1.2
+pydantic==2.14.4
+pydantic_core==2.50.5
+Pygments==2.21.0
+python-dateutil==4.0.0
+PyYAML==6.0.4
+rich==15.0.0
+shellingham==1.5.4
+typer==0.29.3
+typing_extensions==4.16.0
+typing-inspection==0.4.5
+tzdata==2026.6

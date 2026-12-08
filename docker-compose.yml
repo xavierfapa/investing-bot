@@ -1,0 +1,47 @@
+# investbot on a VPS. See deploy/README-vps.md.
+#
+#   docker compose up -d --build        start (or update) the paper bot
+#   docker compose logs -f bot          follow the logs
+#   docker compose run --rm bot status  any CLI command, e.g. status, backtest, reactivate --yes
+#   docker compose down                 stop
+
+services:
+  bot:
+    build:
+      context: .
+      args:
+        UID: ${BOT_UID:-1000}
+        GID: ${BOT_GID:-1000}
+    image: investbot:latest
+    container_name: investbot
+    command: ["paper"]
+    restart: unless-stopped
+    init: true                      # forwards SIGTERM cleanly and reaps processes
+    stop_grace_period: 30s          # time to finish a cycle and record the stop
+    env_file:
+      - path: .env
+        required: false             # only Telegram secrets live here
+    environment:
+      TZ: UTC
+    volumes:
+      - ./data:/app/data
+      - ./config/config.yaml:/app/config/config.yaml:ro
+    read_only: true                 # the image is immutable; only data/ and /tmp are writable
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "investbot", "healthcheck"]
+      interval: 60s
+      timeout: 15s
+      start_period: 180s
+      retries: 3

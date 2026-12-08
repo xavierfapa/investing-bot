@@ -25,6 +25,9 @@ copy config\config.example.yaml config\config.yaml
 | `investbot backtest [--start AAAA-MM-DD] [--end ...]` | Backtest amb les dades desades; informe a `data/reports/` |
 | `investbot paper [--cycles N]` | Bot de paper trading en viu (preus reals, ordres simulades) |
 | `investbot status` | Compte de paper: equity, posicions, stops i últimes operacions |
+| `investbot healthcheck` | Comprova que el bot en viu està actiu (el fa servir Docker) |
+| `investbot backup` | Còpia consistent de les bases de dades, amb rotació |
+| `investbot notify-test` | Envia un missatge de prova per Telegram |
 | `investbot risk-status` | Estat del risc: kill switch, bloqueig diari, stops |
 | `investbot reactivate --yes` | Reactiva el bot després d'una aturada per drawdown màxim |
 
@@ -109,6 +112,12 @@ Totes les ordres passen pel gestor de risc (`risk:` al YAML):
 No cal tocar res més: el registre la descobreix sola, el YAML en valida els paràmetres,
 i el nom de l'estratègia quedarà registrat a cada operació.
 
+## Desplegament
+
+`Dockerfile` i `docker-compose.yml` per fer córrer el bot en un VPS: usuari sense privilegis, imatge de
+només lectura, reinici automàtic, healthcheck i dades persistents a `data/`. Les versions exactes de les
+dependències són a `constraints.txt`. Guia pas a pas: [deploy/README-vps.md](deploy/README-vps.md).
+
 ## Full de ruta
 
 1. ✅ Esquelet, configuració, client públic de Kraken, històric
@@ -116,5 +125,5 @@ i el nom de l'estratègia quedarà registrat a cada operació.
 3. ✅ Gestor de risc (mida per operació, stop-loss, límit diari, drawdown màxim amb kill switch)
 4. ✅ Motor de backtest + informe (vs. buy & hold)
 5. ✅ Paper trading en viu + registre persistent (SQLite) + avisos per Telegram
-6. Docker + desplegament al VPS (Ubuntu 24.04)
+6. ✅ Docker + desplegament al VPS (Ubuntu 24.04)
 7. Tauler web (Streamlit) amb contrasenya
